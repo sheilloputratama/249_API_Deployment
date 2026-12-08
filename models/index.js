@@ -1,37 +1,59 @@
-const express = require("express");
-const connectDatabase = require("./config/db");
+'use strict';
 
-const app = express();
+const fs = require('fs');
+const path = require('path');
+const Sequelize = require('sequelize');
+const process = require('process');
+const basename = path.basename(__filename);
+const env = process.env.NODE_ENV || 'development';
+const config = require(__dirname + '/../config/config.js')[env];
+const db = {};
+const pg = require('pg');
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+let sequelize;
+if (config.use_env_variable) {
+  const connectionUrl = process.env[config.use_env_variable];
+  const url = new URL(connectionUrl);
 
-let databaseReady = false;
-let databasePromise = null;
+  url.searchParams.delete('sslmode');
 
-app.use(async (req, res, next) => {
-  try {
-    if (!databaseReady) {
-      if (!databasePromise) {
-        databasePromise = connectDatabase();
+  sequelize = new Sequelize(url.toString(), {
+    ...config,
+    dialect: "postgres",
+    dialectmodule: pg,
+    dialectOptions: {
+      ssl: {
+        require: true,
+        rejectUnauthorized: false
       }
-
-      await databasePromise;
-      databaseReady = true;
     }
+  });
+} else {
+  sequelize = new Sequelize(config.database, config.username, config.password, config);
+}
 
-    next();
-  } catch (error) {
-    console.error("Database initialization failed:", error.message);
+fs
+  .readdirSync(__dirname)
+  .filter(file => {
+    return (
+      file.indexOf('.') !== 0 &&
+      file !== basename &&
+      file.slice(-3) === '.js' &&
+      file.indexOf('.test.js') === -1
+    );
+  })
+  .forEach(file => {
+    const model = require(path.join(__dirname, file))(sequelize, Sequelize.DataTypes);
+    db[model.name] = model;
+  });
 
-    databasePromise = null;
-
-    return res.status(500).json({
-      message: "Database initialization failed."
-    });
+Object.keys(db).forEach(modelName => {
+  if (db[modelName].associate) {
+    db[modelName].associate(db);
   }
 });
 
-app.use("/api", require("./routes/api"));
+db.sequelize = sequelize;
+db.Sequelize = Sequelize;
 
-module.exports = app;
+module.exports = db;
